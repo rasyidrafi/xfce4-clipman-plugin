@@ -91,6 +91,10 @@ prop_dialog_init (void)
 #else
   gtk_widget_hide(GTK_WIDGET (gtk_builder_get_object (builder, "show-qr-code")));
 #endif
+  gtk_widget_hide (GTK_WIDGET (gtk_builder_get_object (builder, "show-qr-code")));
+  gtk_widget_hide (gtk_widget_get_parent (GTK_WIDGET (gtk_builder_get_object (builder, "max-menu-items"))));
+  gtk_widget_set_no_show_all (gtk_widget_get_parent (GTK_WIDGET (gtk_builder_get_object (builder, "max-menu-items"))), TRUE);
+  gtk_widget_hide (GTK_WIDGET (gtk_builder_get_object (builder, "popup-at-pointer")));
   if (!WINDOWING_IS_X11 ())
     gtk_widget_hide (GTK_WIDGET (gtk_builder_get_object (builder, "persistent-selections")));
 
@@ -184,8 +188,8 @@ prop_dialog_init (void)
   /* History tab */
   gtk_switch_set_state (GTK_SWITCH (gtk_builder_get_object (builder, "save-on-quit")),
                         DEFAULT_SAVE_ON_QUIT);
-  gtk_toggle_button_set_active (GTK_TOGGLE_BUTTON (gtk_builder_get_object (builder, "store-an-image")),
-                                (gboolean)DEFAULT_MAX_IMAGES_IN_HISTORY);
+  gtk_spin_button_set_value (GTK_SPIN_BUTTON (gtk_builder_get_object (builder, "store-an-image")),
+                             DEFAULT_MAX_IMAGES_IN_HISTORY);
   gtk_toggle_button_set_active (GTK_TOGGLE_BUTTON (gtk_builder_get_object (builder, "reorder-items")),
                                 DEFAULT_REORDER_ITEMS);
   gtk_toggle_button_set_active (GTK_TOGGLE_BUTTON (gtk_builder_get_object (builder, "reverse-order")),
@@ -198,7 +202,7 @@ prop_dialog_init (void)
   xfconf_g_property_bind (xfconf_channel, "/settings/save-on-quit", G_TYPE_BOOLEAN,
                           gtk_builder_get_object (builder, "save-on-quit"), "active");
   xfconf_g_property_bind (xfconf_channel, "/settings/max-images-in-history", G_TYPE_UINT,
-                          gtk_builder_get_object (builder, "store-an-image"), "active");
+                          gtk_builder_get_object (builder, "store-an-image"), "value");
   xfconf_g_property_bind (xfconf_channel, "/tweaks/reorder-items", G_TYPE_BOOLEAN,
                           gtk_builder_get_object (builder, "reorder-items"), "active");
   xfconf_g_property_bind (xfconf_channel, "/tweaks/reverse-menu-order", G_TYPE_BOOLEAN,

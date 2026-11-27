@@ -183,7 +183,6 @@ plugin_load (MyPlugin *plugin)
       filename = g_strdup_printf ("%s/xfce4/clipman/image%d.png", g_get_user_cache_dir (), i++);
       DBG ("Loading image from cache file %s", filename);
       image = gdk_pixbuf_new_from_file (filename, NULL);
-      g_unlink (filename);
       g_free (filename);
       if (image == NULL)
         break;
@@ -294,6 +293,8 @@ plugin_save (MyPlugin *plugin)
 void
 plugin_free (MyPlugin *plugin)
 {
+  g_signal_handlers_disconnect_by_func (plugin->history, plugin_save, plugin);
+  clipman_collector_shutdown (plugin->collector);
   g_object_unref (plugin->daemon);
   gtk_widget_destroy (plugin->menu);
   g_object_unref (plugin->channel);
@@ -368,62 +369,8 @@ plugin_configure (MyPlugin *plugin)
 void
 plugin_popup_menu (MyPlugin *plugin)
 {
-  GdkEvent *event = gtk_get_current_event ();
-  gboolean popup_command = (event == NULL);
-
-  if (popup_command)
-    {
-      GdkSeat *seat = gdk_display_get_default_seat (gdk_display_get_default ());
-      event = gdk_event_new (GDK_BUTTON_PRESS);
-      event->button.window = g_object_ref (gdk_get_default_root_window ());
-      gdk_event_set_device (event, gdk_seat_get_pointer (seat));
-    }
-
-  /* store clipboard contents for later use when the menu is shown: we can't do this
-   * at that time as it iterates the main loop and it causes critical warnings */
-  g_object_set_data_full (G_OBJECT (plugin->menu), "selection-clipboard",
-                          gtk_clipboard_wait_for_text (gtk_clipboard_get (GDK_SELECTION_CLIPBOARD)), g_free);
-  g_object_set_data_full (G_OBJECT (plugin->menu), "selection-primary",
-                          gtk_clipboard_wait_for_text (gtk_clipboard_get (GDK_SELECTION_PRIMARY)), g_free);
-
-  if (xfconf_channel_get_bool (plugin->channel, "/tweaks/popup-at-pointer", FALSE))
-    {
 #ifdef PANEL_PLUGIN
-      if (!popup_command)
-        {
-          gtk_toggle_button_set_active (GTK_TOGGLE_BUTTON (plugin->button), TRUE);
-          xfce_panel_plugin_register_menu (plugin->panel_plugin, GTK_MENU (plugin->menu));
-        }
+  gtk_toggle_button_set_active (GTK_TOGGLE_BUTTON (plugin->button), TRUE);
 #endif
-      gtk_menu_popup_at_pointer (GTK_MENU (plugin->menu), event);
-    }
-  else
-    {
-#ifdef PANEL_PLUGIN
-      gtk_toggle_button_set_active (GTK_TOGGLE_BUTTON (plugin->button), TRUE);
-#if LIBXFCE4PANEL_CHECK_VERSION (4, 17, 2)
-      xfce_panel_plugin_popup_menu (plugin->panel_plugin, GTK_MENU (plugin->menu), plugin->button, event);
-#else
-      xfce_panel_plugin_register_menu (plugin->panel_plugin, GTK_MENU (plugin->menu));
-      gtk_menu_set_screen (GTK_MENU (plugin->menu), gtk_widget_get_screen (plugin->button));
-G_GNUC_BEGIN_IGNORE_DEPRECATIONS
-      gtk_menu_popup (GTK_MENU (plugin->menu), NULL, NULL,
-                      plugin->menu_position_func, plugin,
-                      0, gtk_get_current_event_time ());
-G_GNUC_END_IGNORE_DEPRECATIONS
-#endif
-
-#elif defined (STATUS_ICON)
-
-G_GNUC_BEGIN_IGNORE_DEPRECATIONS
-      gtk_menu_set_screen (GTK_MENU (plugin->menu),
-                           gtk_status_icon_get_screen (plugin->status_icon));
-      gtk_menu_popup (GTK_MENU (plugin->menu), NULL, NULL,
-                      plugin->menu_position_func, plugin->status_icon,
-                      0, gtk_get_current_event_time ());
-G_GNUC_END_IGNORE_DEPRECATIONS
-#endif
-    }
-
-  gdk_event_free (event);
+  clipman_menu_popup (plugin->menu);
 }

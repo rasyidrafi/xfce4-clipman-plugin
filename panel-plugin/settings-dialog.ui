@@ -3,6 +3,10 @@
 <interface>
   <requires lib="gtk+" version="3.14"/>
   <requires lib="libxfce4ui-2" version="4.12"/>
+  <object class="GtkAdjustment" id="image-history-adjustment">
+    <property name="upper">5</property>
+    <property name="step_increment">1</property>
+  </object>
   <object class="GtkAdjustment" id="adjustment1">
     <property name="lower">5</property>
     <property name="upper">1000</property>
@@ -148,6 +152,7 @@
                             </child>
                             <child>
                               <object class="GtkCheckButton" id="show-qr-code">
+                                <property name="no_show_all">True</property>
                                 <property name="label" translatable="yes">_QR-Code support</property>
                                 <property name="visible">True</property>
                                 <property name="can_focus">True</property>
@@ -242,6 +247,7 @@
                             <property name="spacing">6</property>
                             <child>
                               <object class="GtkCheckButton" id="popup-at-pointer">
+                                <property name="no_show_all">True</property>
                                 <property name="label" translatable="yes">P_osition menu at mouse pointer</property>
                                 <property name="visible">True</property>
                                 <property name="can_focus">True</property>
@@ -258,6 +264,7 @@
                             </child>
                             <child>
                               <object class="GtkBox">
+                                <property name="no_show_all">True</property>
                                 <property name="visible">True</property>
                                 <property name="can_focus">False</property>
                                 <child>
@@ -627,14 +634,18 @@ Otherwise the menu will only appear when calling "xfce4-popup-clipman-actions" (
                     <property name="orientation">vertical</property>
                     <property name="spacing">6</property>
                     <child>
-                      <object class="GtkCheckButton" id="store-an-image">
-                        <property name="label" translatable="yes">Remember last copied _image</property>
+                      <object class="GtkLabel">
+                        <property name="visible">True</property>
+                        <property name="label" translatable="yes">Maximum images in history</property>
+                        <property name="xalign">0</property>
+                      </object>
+                    </child>
+                    <child>
+                      <object class="GtkSpinButton" id="store-an-image">
                         <property name="visible">True</property>
                         <property name="can_focus">True</property>
-                        <property name="receives_default">False</property>
-                        <property name="tooltip_text" translatable="yes">If checked, this option allows one to store one image inside the history</property>
-                        <property name="use_underline">True</property>
-                        <property name="draw_indicator">True</property>
+                        <property name="tooltip_text" translatable="yes">Maximum images kept in history (0 disables image history)</property>
+                        <property name="adjustment">image-history-adjustment</property>
                       </object>
                       <packing>
                         <property name="expand">False</property>

@@ -38,12 +38,12 @@ typedef struct _ClipmanMenuPrivate         ClipmanMenuPrivate;
 
 struct _ClipmanMenuClass
 {
-  GtkMenuClass           parent_class;
+  GtkWindowClass         parent_class;
 };
 
 struct _ClipmanMenu
 {
-  GtkMenu                parent;
+  GtkWindow              parent;
 
   /* Private */
   ClipmanMenuPrivate    *priv;
@@ -52,5 +52,6 @@ struct _ClipmanMenu
 GType                   clipman_menu_get_type           (void);
 
 GtkWidget *             clipman_menu_new                (void);
+void                    clipman_menu_popup              (GtkWidget *widget);
 
 #endif /* !__CLIPMAN_MENU_H__ */

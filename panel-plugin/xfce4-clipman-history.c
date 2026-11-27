@@ -558,6 +558,7 @@ clipman_history_clipman_daemon_running (GApplication *app,
       return EXIT_FAILURE;
     }
 
+  g_application_activate (app);
   return EXIT_SUCCESS;
 }
 
@@ -577,6 +578,8 @@ main (gint argc, gchar *argv[])
   g_object_unref (app);
   if (status != EXIT_SUCCESS)
     return EXIT_FAILURE;
+
+  return EXIT_SUCCESS;
 
   /* run clipman-history app */
   app = gtk_application_new ("org.xfce.clipman.history", G_APPLICATION_HANDLES_COMMAND_LINE);

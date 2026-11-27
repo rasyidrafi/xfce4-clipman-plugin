@@ -54,6 +54,6 @@ ClipmanCollector *      clipman_collector_get                   (void);
 void                    clipman_collector_set_is_restoring      (ClipmanCollector *collector,
                                                                  GtkClipboard     *clipboard);
 void                    clipman_collector_clear_cache           (ClipmanCollector *collector);
+void                    clipman_collector_shutdown              (ClipmanCollector *collector);
 
 #endif /* !__CLIPMAN_COLLECTOR_H__ */
-

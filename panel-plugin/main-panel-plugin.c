@@ -45,7 +45,7 @@ static gboolean         plugin_set_size                 (MyPlugin *plugin,
 static gboolean         cb_button_pressed               (GtkButton *button,
                                                          GdkEventButton *event,
                                                          MyPlugin *plugin);
-static void             cb_menu_deactivate              (GtkMenuShell *menu,
+static void             cb_menu_deactivate              (GtkWidget *menu,
                                                          MyPlugin *plugin);
 static void             cb_inhibit_toggled              (GtkCheckMenuItem *mi,
                                                          gpointer user_data);
@@ -133,7 +133,7 @@ panel_plugin_register (XfcePanelPlugin *panel_plugin)
                             G_CALLBACK (plugin_free), my_plugin);
   g_signal_connect_swapped (panel_plugin, "size-changed",
                             G_CALLBACK (plugin_set_size), my_plugin);
-  g_signal_connect (my_plugin->menu, "deactivate",
+  g_signal_connect (my_plugin->menu, "hide",
                     G_CALLBACK (cb_menu_deactivate), my_plugin);
 
   gtk_widget_show_all (GTK_WIDGET (panel_plugin));
@@ -174,7 +174,7 @@ cb_button_pressed (GtkButton *button,
 }
 
 static void
-cb_menu_deactivate (GtkMenuShell *menu,
+cb_menu_deactivate (GtkWidget *menu,
                     MyPlugin *plugin)
 {
   gtk_toggle_button_set_active (GTK_TOGGLE_BUTTON (plugin->button), FALSE);

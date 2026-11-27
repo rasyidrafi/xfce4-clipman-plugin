@@ -42,6 +42,7 @@ struct _ClipmanCollectorPrivate
   gchar                *default_cache;
   gchar                *primary_cache;
   guint                 primary_clipboard_timeout;
+  guint64               default_generation, primary_generation;
   gboolean              default_internal_change;
   gboolean              primary_internal_change;
   gboolean              add_primary_clipboard;
@@ -49,6 +50,7 @@ struct _ClipmanCollectorPrivate
   gboolean              history_ignore_primary_clipboard;
   gboolean              enable_actions;
   gboolean              inhibit;
+  gboolean              shutdown;
 };
 
 G_DEFINE_TYPE_WITH_PRIVATE (ClipmanCollector, clipman_collector, G_TYPE_OBJECT)
@@ -80,9 +82,45 @@ static void             clipman_collector_get_property      (GObject *object,
 static void             cb_clipboard_owner_change           (ClipmanCollector *collector,
                                                              GdkEventOwnerChange *event,
                                                              GtkClipboard *clipboard);
+static void             cb_clipboard_owner_change_impl      (ClipmanCollector *collector,
+                                                             GdkEventOwnerChange *event,
+                                                             GtkClipboard *clipboard);
 static void             cb_request_text                     (GtkClipboard *clipboard,
                                                              const gchar *text,
                                                              ClipmanCollector *collector);
+
+typedef struct
+{
+  GWeakRef collector;
+  guint64 generation;
+  gboolean primary;
+} TextRequest;
+
+static void
+request_text_received (GtkClipboard *clipboard, const gchar *text, gpointer data)
+{
+  TextRequest *request = data;
+  ClipmanCollector *collector = g_weak_ref_get (&request->collector);
+  if (collector != NULL)
+    {
+      guint64 generation = request->primary ? collector->priv->primary_generation : collector->priv->default_generation;
+      if (!collector->priv->shutdown && generation == request->generation)
+        cb_request_text (clipboard, text, collector);
+      g_object_unref (collector);
+    }
+  g_weak_ref_clear (&request->collector);
+  g_free (request);
+}
+
+static void
+request_text (ClipmanCollector *collector, GtkClipboard *clipboard)
+{
+  TextRequest *request = g_new0 (TextRequest, 1);
+  request->primary = clipboard == collector->priv->primary_clipboard;
+  request->generation = request->primary ? collector->priv->primary_generation : collector->priv->default_generation;
+  g_weak_ref_init (&request->collector, collector);
+  gtk_clipboard_request_text (clipboard, request_text_received, request);
+}
 
 
 
@@ -115,11 +153,8 @@ cb_check_primary_clipboard (gpointer user_data)
   if (state & (GDK_BUTTON1_MASK|GDK_SHIFT_MASK))
     return TRUE;
 
-  gtk_clipboard_request_text (collector->priv->primary_clipboard,
-                              (GtkClipboardTextReceivedFunc)cb_request_text,
-                              collector);
-
   collector->priv->primary_clipboard_timeout = 0;
+  request_text (collector, collector->priv->primary_clipboard);
   return FALSE;
 }
 
@@ -129,16 +164,22 @@ cb_clipboard_owner_change (ClipmanCollector *collector,
                            GdkEventOwnerChange *event,
                            GtkClipboard *clipboard)
 {
+  g_object_ref (collector);
+  cb_clipboard_owner_change_impl (collector, event, clipboard);
+  g_object_unref (collector);
+}
+
+static void
+cb_clipboard_owner_change_impl (ClipmanCollector *collector,
+                                GdkEventOwnerChange *event,
+                                GtkClipboard *clipboard)
+{
   GdkPixbuf *image;
+  guint64 generation;
 
   g_return_if_fail (GTK_IS_CLIPBOARD (collector->priv->default_clipboard) && GTK_IS_CLIPBOARD (collector->priv->primary_clipboard));
 
   /* Jump over if collector is inhibited */
-  if (collector->priv->inhibit)
-    {
-      return;
-    }
-
   /* We're only interested in the signals we send ourselves from the clipboard manager on Wayland.
    * GTK signals are duplicative and can cause an infinite loop when showing the action menu
    * (by losing then regaining focus). */
@@ -146,6 +187,14 @@ cb_clipboard_owner_change (ClipmanCollector *collector,
     {
       return;
     }
+
+  if (clipboard == collector->priv->default_clipboard)
+    generation = ++collector->priv->default_generation;
+  else
+    generation = ++collector->priv->primary_generation;
+
+  if (collector->priv->inhibit || collector->priv->shutdown)
+    return;
 
   /* Save the clipboard content to ClipmanHistory */
   if (clipboard == collector->priv->default_clipboard)
@@ -157,22 +206,27 @@ cb_clipboard_owner_change (ClipmanCollector *collector,
           return;
         }
 
-      if (gtk_clipboard_wait_is_image_available (collector->priv->default_clipboard))
+      {
+      gboolean is_image = gtk_clipboard_wait_is_image_available (collector->priv->default_clipboard);
+      if (generation != collector->priv->default_generation)
+        return;
+      if (is_image)
         {
           image = gtk_clipboard_wait_for_image (collector->priv->default_clipboard);
           if (image != NULL)
             {
-              clipman_history_add_image (collector->priv->history, image);
+              if (generation == collector->priv->default_generation)
+                clipman_history_add_image (collector->priv->history, image);
               g_object_unref (image);
             }
         }
       else
         {
           clipman_history_set_image_to_restore (collector->priv->history, NULL);
-          gtk_clipboard_request_text (collector->priv->default_clipboard,
-                                      (GtkClipboardTextReceivedFunc)cb_request_text,
-                                      collector);
+          if (generation == collector->priv->default_generation)
+            request_text (collector, collector->priv->default_clipboard);
         }
+      }
     }
   else if (clipboard == collector->priv->primary_clipboard)
     {
@@ -201,15 +255,23 @@ cb_request_text (GtkClipboard *clipboard,
                  const gchar *text,
                  ClipmanCollector *collector)
 {
+  guint64 generation = clipboard == collector->priv->primary_clipboard ?
+                       collector->priv->primary_generation : collector->priv->default_generation;
   g_return_if_fail (GTK_IS_CLIPBOARD (collector->priv->default_clipboard) && GTK_IS_CLIPBOARD (collector->priv->primary_clipboard));
 
   if (text == NULL)
     {
+      gboolean default_has_text = FALSE;
+      if (clipboard == collector->priv->primary_clipboard && collector->priv->add_primary_clipboard)
+        {
+          default_has_text = gtk_clipboard_wait_is_text_available (collector->priv->default_clipboard);
+          if (generation != collector->priv->primary_generation)
+            return;
+        }
       /* Restore primary clipboard on deselection */
       if (clipboard == collector->priv->primary_clipboard && collector->priv->primary_cache != NULL && (
             (collector->priv->persistent_primary_clipboard && !collector->priv->add_primary_clipboard)
-            || (collector->priv->add_primary_clipboard
-                && gtk_clipboard_wait_is_text_available (collector->priv->default_clipboard))
+            || (collector->priv->add_primary_clipboard && default_has_text)
          ))
         {
           collector->priv->primary_internal_change = TRUE;
@@ -222,7 +284,13 @@ cb_request_text (GtkClipboard *clipboard,
         {
           GdkAtom *targets;
           gint n_targets;
-          if (!gtk_clipboard_wait_for_targets (collector->priv->default_clipboard, &targets, &n_targets))
+          gboolean has_targets = gtk_clipboard_wait_for_targets (collector->priv->default_clipboard, &targets, &n_targets);
+          if (generation != collector->priv->default_generation)
+            {
+              if (has_targets) g_free (targets);
+              return;
+            }
+          if (!has_targets)
             {
               collector->priv->default_internal_change = TRUE;
               gtk_clipboard_set_text (collector->priv->default_clipboard, collector->priv->default_cache, -1);
@@ -242,6 +310,8 @@ cb_request_text (GtkClipboard *clipboard,
     {
       /* Add to history */
       clipman_history_add_text (collector->priv->history, text);
+      if (collector->priv->shutdown || generation != collector->priv->default_generation)
+        return;
 
       /* Make a copy inside the primary clipboard */
       if (collector->priv->add_primary_clipboard && g_strcmp0 (text, collector->priv->primary_cache) != 0)
@@ -264,6 +334,8 @@ cb_request_text (GtkClipboard *clipboard,
       /* Avoid history */
       if (!collector->priv->history_ignore_primary_clipboard)
         clipman_history_add_text (collector->priv->history, text);
+      if (collector->priv->shutdown || generation != collector->priv->primary_generation)
+        return;
 
       /* Make a copy inside the default clipboard */
       if (collector->priv->add_primary_clipboard && g_strcmp0 (text, collector->priv->default_cache) != 0)
@@ -313,10 +385,28 @@ clipman_collector_set_is_restoring (ClipmanCollector *collector,
 void
 clipman_collector_clear_cache (ClipmanCollector *collector)
 {
+  collector->priv->default_generation++;
+  collector->priv->primary_generation++;
+  if (collector->priv->primary_clipboard_timeout != 0)
+    {
+      g_source_remove (collector->priv->primary_clipboard_timeout);
+      collector->priv->primary_clipboard_timeout = 0;
+    }
   g_free (collector->priv->default_cache);
   g_free (collector->priv->primary_cache);
   collector->priv->default_cache = NULL;
   collector->priv->primary_cache = NULL;
+}
+
+void
+clipman_collector_shutdown (ClipmanCollector *collector)
+{
+  if (collector->priv->shutdown)
+    return;
+  collector->priv->shutdown = TRUE;
+  g_signal_handlers_disconnect_by_func (collector->priv->default_clipboard, cb_clipboard_owner_change, collector);
+  g_signal_handlers_disconnect_by_func (collector->priv->primary_clipboard, cb_clipboard_owner_change, collector);
+  clipman_collector_clear_cache (collector);
 }
 
 ClipmanCollector *
@@ -423,14 +513,10 @@ clipman_collector_finalize (GObject *object)
 {
   ClipmanCollector *collector = CLIPMAN_COLLECTOR (object);
 
-  if (collector->priv->primary_clipboard_timeout != 0)
-    {
-      g_source_remove (collector->priv->primary_clipboard_timeout);
-      collector->priv->primary_clipboard_timeout = 0;
-    }
+  clipman_collector_shutdown (collector);
   g_object_unref (collector->priv->actions);
   g_object_unref (collector->priv->history);
-  clipman_collector_clear_cache (collector);
+  G_OBJECT_CLASS (clipman_collector_parent_class)->finalize (object);
 }
 
 static void
@@ -461,6 +547,16 @@ clipman_collector_set_property (GObject *object,
 
     case INHIBIT:
       priv->inhibit = g_value_get_boolean (value);
+      if (priv->inhibit)
+        {
+          priv->default_generation++;
+          priv->primary_generation++;
+          if (priv->primary_clipboard_timeout != 0)
+            {
+              g_source_remove (priv->primary_clipboard_timeout);
+              priv->primary_clipboard_timeout = 0;
+            }
+        }
       break;
 
     default:

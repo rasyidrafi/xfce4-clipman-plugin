@@ -136,6 +136,8 @@ _clipman_history_add_item (ClipmanHistory *history,
         }
       list_length--;
 
+      if (history->priv->image_to_restore == _item)
+        history->priv->image_to_restore = NULL;
       __clipman_history_item_free (_item);
       history->priv->items = g_slist_remove (history->priv->items, _item);
     }
@@ -145,28 +147,21 @@ _clipman_history_add_item (ClipmanHistory *history,
     {
       while (n_images >= history->priv->max_images_in_history)
         {
-          guint i = 1;
-
+          GSList *oldest = NULL;
           for (list = history->priv->items; list != NULL; list = list->next)
             {
               _item = list->data;
-
-              if (_item->type != CLIPMAN_HISTORY_TYPE_IMAGE)
-                continue;
-
-              i++;
-
-              if (i < n_images)
-                continue;
-
-              if (n_images >= history->priv->max_images_in_history)
-                {
-                  __clipman_history_item_free (_item);
-                  history->priv->items = g_slist_remove (history->priv->items, _item);
-                }
+              if (_item->type == CLIPMAN_HISTORY_TYPE_IMAGE)
+                oldest = list;
+            }
+          if (oldest != NULL)
+            {
+              _item = oldest->data;
+              if (history->priv->image_to_restore == _item)
+                history->priv->image_to_restore = NULL;
+              history->priv->items = g_slist_delete_link (history->priv->items, oldest);
+              __clipman_history_item_free (_item);
               n_images--;
-
-              break;
             }
         }
     }
@@ -174,6 +169,8 @@ _clipman_history_add_item (ClipmanHistory *history,
     {
       list = g_slist_last (history->priv->items);
       _item = list->data;
+      if (history->priv->image_to_restore == _item)
+        history->priv->image_to_restore = NULL;
       __clipman_history_item_free (_item);
       history->priv->items = g_slist_remove (history->priv->items, _item);
     }
@@ -303,9 +300,34 @@ clipman_history_add_image (ClipmanHistory *history,
                            const GdkPixbuf *image)
 {
   ClipmanHistoryItem *item;
+  GSList *l;
+  gint width, height, channels, y;
 
   if (history->priv->max_images_in_history == 0)
     return;
+
+  width = gdk_pixbuf_get_width (image);
+  height = gdk_pixbuf_get_height (image);
+  channels = gdk_pixbuf_get_n_channels (image);
+  for (l = history->priv->items; l != NULL; l = l->next)
+    {
+      GdkPixbuf *previous;
+      item = l->data;
+      if (item->type != CLIPMAN_HISTORY_TYPE_IMAGE) continue;
+      previous = item->content.image;
+      if (gdk_pixbuf_get_width (previous) != width || gdk_pixbuf_get_height (previous) != height ||
+          gdk_pixbuf_get_n_channels (previous) != channels ||
+          gdk_pixbuf_get_bits_per_sample (previous) != gdk_pixbuf_get_bits_per_sample (image)) continue;
+      for (y = 0; y < height; y++)
+        if (memcmp (gdk_pixbuf_get_pixels (previous) + y * gdk_pixbuf_get_rowstride (previous),
+                    gdk_pixbuf_get_pixels (image) + y * gdk_pixbuf_get_rowstride (image),
+                    width * channels) != 0) break;
+      if (y == height)
+        {
+          history->priv->image_to_restore = item;
+          return;
+        }
+    }
 
   DBG ("Store image (%p)", image);
 
@@ -538,6 +560,26 @@ clipman_history_set_property (GObject *object,
 
     case MAX_IMAGES_IN_HISTORY:
       priv->max_images_in_history = g_value_get_uint (value);
+      {
+        GSList *l, *oldest;
+        guint count = 0;
+        for (l = priv->items; l != NULL; l = l->next)
+          if (((ClipmanHistoryItem *) l->data)->type == CLIPMAN_HISTORY_TYPE_IMAGE)
+            count++;
+        while (count > priv->max_images_in_history)
+          {
+            oldest = NULL;
+            for (l = priv->items; l != NULL; l = l->next)
+              if (((ClipmanHistoryItem *) l->data)->type == CLIPMAN_HISTORY_TYPE_IMAGE)
+                oldest = l;
+            if (priv->image_to_restore == oldest->data)
+              priv->image_to_restore = NULL;
+            __clipman_history_item_free (oldest->data);
+            priv->items = g_slist_delete_link (priv->items, oldest);
+            count--;
+          }
+        g_signal_emit (object, signals[ITEM_ADDED], 0);
+      }
       break;
 
     case SAVE_ON_QUIT:
